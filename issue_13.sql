@@ -1,26 +1,72 @@
-select * from CampaignBudgetReservation cbr ;
 
--- 11 active, 28 consumed, 29 released
+DECLARE @IsCBRPAmountEqualCBR bit = 0;
+-- NULL = tampilkan seluruh data
+-- 1    = hanya total participant yang sama dengan parent
+-- 0    = hanya total participant yang berbeda dari parent
 
+;WITH Compared AS
+(
+    SELECT
+        cbr.Id,
+        cbr.ReservationStatus,
 
-select
-    cbr.ReservedAmount AS cbr_RA,
-    cbrp.ReservedAmount AS cbrp_RA,
-	cbr.ReservedAmount + cbrp.ReservedAmount AS total_RA,
-	cbr.ReservedAmount - cbrp.ReservedAmount AS selisih,
-	case
-       when cbr.ReservedAmount = cbrp.ReservedAmount then 'true' else 'false'
-    end as kesamaan, *
-from CampaignBudgetReservation cbr
-join CampaignBudgetReservationParticipant cbrp
-    ON cbrp.ReservationID = cbr.Id
-inner join claim c on c.id = cbr.SourceRefID
-where cbr.SourceType = 'Claim'
---and cbr.ReservedAmount = cbrp.ReservedAmount; -- TRUE
+        CAST(cbr.ReservedAmount AS decimal(38,2))
+            AS CBRReservedAmount,
 
--- FALSE 
-  and (
-      cbr.ReservedAmount <> cbrp.ReservedAmount
-      OR cbr.ReservedAmount IS NULL
-      OR cbrp.ReservedAmount IS NULL
-  );
+        cbrp.CampaignID,
+
+        COUNT_BIG(*) AS CBRPRowCount,
+
+        SUM(CAST(cbrp.ReservedAmount AS decimal(38,2)))
+            AS CBRPReservedAmount,
+
+        CAST
+        (
+            CASE
+                WHEN ABS
+                     (
+                         SUM
+                         (
+                             CAST
+                             (
+                                 cbrp.ReservedAmount
+                                 AS decimal(38,2)
+                             )
+                         )
+                         - CAST
+                           (
+                               cbr.ReservedAmount
+                               AS decimal(38,2)
+                           )
+                     ) <= 0.01
+                THEN 1
+                ELSE 0
+            END
+            AS bit
+        ) AS IsCBRPAmountEqualCBR
+
+    FROM dbo.CampaignBudgetReservationParticipant AS cbrp
+    INNER JOIN dbo.CampaignBudgetReservation AS cbr
+        ON cbr.Id = cbrp.ReservationID
+
+    GROUP BY
+        cbr.Id,
+        cbr.ReservationStatus,
+        cbr.ReservedAmount,
+        cbrp.CampaignID
+)
+SELECT
+    x.Id,
+    x.ReservationStatus,
+    x.CBRReservedAmount,
+    x.CampaignID,
+    x.CBRPRowCount,
+    x.CBRPReservedAmount,
+    x.IsCBRPAmountEqualCBR
+FROM Compared AS x
+WHERE
+    @IsCBRPAmountEqualCBR IS NULL
+    OR x.IsCBRPAmountEqualCBR = @IsCBRPAmountEqualCBR
+ORDER BY
+    x.CampaignID,
+    x.Id;
